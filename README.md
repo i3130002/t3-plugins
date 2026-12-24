@@ -36,16 +36,16 @@ https://github.com/user-attachments/assets/aae9c26b-c950-484e-9035-a39119d5edd3
 </details>
 
 <details>
-<summary><strong>Plugin manager</strong></summary>
+<summary><strong>Review permissions and enable plugins · 0:10</strong></summary>
 
-https://github.com/user-attachments/assets/2f199d48-a38c-4470-93b6-f6c58ff526f1
+https://github.com/user-attachments/assets/d79bc220-ff9a-4479-a832-5e78e36e4bef
 
 </details>
 
 <details>
-<summary><strong>Prompt Ink</strong></summary>
+<summary><strong>Prompt Ink · 0:09</strong></summary>
 
-https://github.com/user-attachments/assets/fed26981-91d0-4780-9778-36f45ddf70bc
+https://github.com/user-attachments/assets/790bd832-b145-48c8-a7b7-d5d06306206d
 
 </details>
 
