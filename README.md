@@ -66,7 +66,7 @@ cd t3-plugins
 ./start.sh
 ```
 
-The installer downloads the pinned Linux desktop package, checks its SHA-256, unpacks it locally and prepares a copy of the frontend. It also fetches public [OpenRouter prices](https://openrouter.ai/models) and copies two examples to `~/.t3/plugins/`. Existing plugin folders are left alone. Both examples start off.
+The installer downloads the pinned Linux desktop package, checks its SHA-256, unpacks it locally and prepares a copy of the frontend. It also fetches public [OpenRouter prices](https://openrouter.ai/models) and copies five examples to `~/.t3/plugins/`. Existing plugin folders are left alone. New plugins start off.
 
 Keep that terminal open. Next time, just run `./start.sh`. The launcher runs the plugin companion on loopback and closes it when the second app exits. No sudo or T3 rebuild is needed.
 
@@ -102,11 +102,25 @@ Click the puzzle piece beside **Usage**, or open **Settings → Plugins**. The r
 
 ![Prompt Ink toggled on and off](docs/media/prompt.gif)
 
+## Sidebar plugins
+
+Each video starts with an empty Plugins list. We copy one plugin from the checkout, refresh the list, review its permissions and enable it. Only that plugin runs in the demo. The projects, messages and usage numbers are samples.
+
+| Plugin | Where to look | Full window |
+| --- | --- | --- |
+| Project Pulse | Expand a project in the folder layout. Its summary counts running threads, agents and requests for attention among the visible rows. | [Video](docs/media/project-pulse.mp4) · [Screenshot](docs/media/project-pulse.png) |
+| Thread Badges | Each sidebar thread gets a status dot. Open a thread to load its estimate. A dot without a price means no estimate is available. | [Video](docs/media/thread-badges.mp4) · [Screenshot](docs/media/thread-badges.png) |
+| Usage Dashboard | Open the thread details panel for total cost, cache hit rate, input and output tokens, and estimated savings. | [Video](docs/media/usage-dashboard.mp4) · [Screenshot](docs/media/usage-dashboard.png) |
+
+If you installed an earlier version, close the experimental app, update the checkout and rerun `./install.sh` before starting it. The sidebar plugins use a new frontend hook.
+
 ## Installing other plugins
 
 Paste a public GitHub repository URL or a direct HTTPS ZIP URL into **Settings → Plugins**. The repository needs a compatible manifest and entry file at its root. ZIP files can also have one enclosing directory. Installs use a new folder and never overwrite another plugin. For a local example, put the two files in `~/.t3/plugins/<id>/` and click **Refresh**.
 
-The manager supports pricing and placeholder styling. [See the plugin contract](host/README.md) for the API, limits and examples. Plugins run in QuickJS. The host renders their output and checks the approved file hash. A changed package needs approval again. A matching hash doesn't establish who wrote the code. This is an early prototype, so stick to plugins you trust.
+The manager supports pricing, sidebar widgets, layout presets and placeholder styling. [See the plugin contract](host/README.md) for the permissions and examples. By default, plugins run in QuickJS and the host renders their output. File changes require fresh approval. A matching hash doesn't establish who wrote the code.
+
+**Native plugins can do anything your desktop account can do.** They require separate terminal approval for each launch. Only run code you trust. Disabling it cannot undo changes or guarantee that background processes stop.
 
 ## Troubleshooting and removal
 
