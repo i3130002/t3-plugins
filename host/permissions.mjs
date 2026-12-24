@@ -35,6 +35,17 @@ export function expandPermissions(requested) {
   return expanded;
 }
 
+export const placeholderScope = "ui.composer.placeholder";
+export const slots = Object.freeze({
+  "ui.sidebar.project": Object.freeze(["running", "agents", "attention"]),
+  "ui.sidebar.right": Object.freeze(["input", "output", "savings"]),
+  "ui.sidebar.thread": Object.freeze([]),
+});
+const palette = ["teal", "amber", "slate", "rose"];
+
+// Reject C0/C1 control characters and Unicode BiDi formatting controls in approval UI text.
+export const unsafeText = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+
 export function layoutRules(config, permissions) {
   if (!config || typeof config !== "object" || Array.isArray(config)) throw Error("Invalid layout.");
   return Object.entries(config).map(([scope,preset])=>{
@@ -43,4 +54,34 @@ export function layoutRules(config, permissions) {
     if (typeof preset !== "string" || !Object.hasOwn(values,preset)) throw Error("Invalid layout preset.");
     return selector+"{"+property+":"+values[preset]+"!important}";
   }).join("\n");
+}
+
+export function validatePlaceholder(config) {
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw Error("Invalid placeholder style.");
+  const {underline, accent} = config;
+  if (typeof underline !== "boolean" || !["black", "inherit"].includes(accent)) throw Error("Invalid placeholder style.");
+  return {underline, accent};
+}
+
+export function validateView(scope, view) {
+  if (!Object.hasOwn(slots, scope) || !view || typeof view !== "object" || Array.isArray(view)) {
+    throw Error("Invalid view.");
+  }
+  if (scope === "ui.sidebar.thread") {
+    const states = ["running", "attention", "idle", "failed"];
+    if (states.some(state => !palette.includes(view[state]))) throw Error("Invalid badge color.");
+    return {scope, colors: Object.fromEntries(states.map(s => [s, view[s]]))};
+  }
+  const {metrics, accent} = view;
+  if (!Array.isArray(metrics) || !metrics.length || new Set(metrics).size !== metrics.length ||
+      metrics.some(m => !slots[scope].includes(m)) || !palette.includes(accent)) throw Error("Invalid metrics.");
+  return {scope, metrics, accent};
+}
+
+export function validateAmounts(output, expectedLength) {
+  if (!Array.isArray(output) || output.length !== expectedLength || !output.every(row =>
+    Array.isArray(row) && row.length === 4 && row.every(n => Number.isFinite(n) && n >= 0 && n < 1e9))) {
+    throw Error("Invalid plugin output.");
+  }
+  return output;
 }

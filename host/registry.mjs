@@ -2,259 +2,585 @@ import fs from "node:fs";
 import path from "node:path";
 import {createHash, randomUUID} from "node:crypto";
 import {spawn} from "node:child_process";
-import {getQuickJS} from "quickjs-emscripten";
-import {descriptions,layouts,layoutRules,expandPermissions} from "./permissions.mjs";
+import {fileURLToPath} from "node:url";
+import {
+  descriptions,
+  expandPermissions,
+  layouts,
+  layoutRules,
+  placeholderScope,
+  slots,
+  unsafeText,
+  validateAmounts,
+  validatePlaceholder,
+  validateView,
+} from "./permissions.mjs";
 
-const engine = await getQuickJS();
 const files = ["manifest.json", "plugin.js"];
-const placeholderScope = "ui.composer.placeholder";
-const slots = {
-  "ui.sidebar.project":["running","agents","attention"],
-  "ui.sidebar.right":["input","output","savings"],
-  "ui.sidebar.thread":[],
-};
-
-function validateView(scope, view) {
-  const palette = ["teal","amber","slate","rose"];
-  if (scope === "ui.sidebar.thread") {
-    const states = ["running","attention","idle","failed"];
-    if (states.some(state=>!palette.includes(view[state]))) throw Error("Invalid badge color.");
-    return {scope, colors:Object.fromEntries(states.map(s=>[s,view[s]]))};
-  }
-  const {metrics,accent} = view;
-  if (!Array.isArray(metrics) || !metrics.length || new Set(metrics).size !== metrics.length ||
-      metrics.some(m=>!slots[scope].includes(m)) || !palette.includes(accent)) throw Error("Invalid metrics.");
-  return {scope,metrics,accent};
-}
 const validId = /^[a-z][a-z0-9-]{0,47}$/;
+const MAX_FILE_BYTES = 262144;
+const MAX_IPC_BYTES = 262144;
+const DEFAULT_WORKER = fileURLToPath(new URL("./sandbox-worker.mjs", import.meta.url));
+const DEFAULT_DOWNLOADER = fileURLToPath(new URL("./download.py", import.meta.url));
+
+function isPlainObject(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
 
 function validate(id, contents) {
-  const manifest = JSON.parse(contents["manifest.json"]);
-  if (!validId.test(id) || manifest.id !== id || manifest.entry !== "plugin.js")
+  const raw = JSON.parse(contents["manifest.json"]);
+  if (!isPlainObject(raw) || !validId.test(id) || raw.id !== id || raw.entry !== "plugin.js") {
     throw Error("Expected a matching package ID and plugin.js entry.");
+  }
   for (const key of ["name", "version", "description"]) {
-    if (typeof manifest[key] !== "string" || !manifest[key].trim() || manifest[key].length > 180)
+    if (typeof raw[key] !== "string" || !raw[key].trim() || raw[key].length > 180 || unsafeText.test(raw[key])) {
       throw Error("Invalid " + key);
+    }
   }
-  const requested = Object.keys(manifest.permissions??{});
-  manifest.permissions = expandPermissions(manifest.permissions);
-  const scopes = Object.keys(manifest.permissions);
-  if (!scopes.length || (scopes.includes("native.execute") && scopes.length !== 1))
+  if (!isPlainObject(raw.permissions)) throw Error("Unsupported permission or missing justification.");
+  const requested = Object.keys(raw.permissions);
+  const permissions = expandPermissions(raw.permissions);
+  const scopes = Object.keys(permissions);
+  if (!scopes.length || (scopes.includes("native.execute") && scopes.length !== 1)) {
     throw Error("Native permission must be requested alone.");
-  const pricing = ["ui.message.footer","ui.composer","ui.sidebar.right","ui.sidebar.thread"];
-  if (scopes.includes("usage.read") !== pricing.some(s=>scopes.includes(s)))
-    throw Error("Pricing requires usage and display permissions.");
-  for (const scope of scopes) {
-    const reasons = manifest.permissions[scope];
-    if (!Object.hasOwn(descriptions,scope) || !Array.isArray(reasons) || !reasons.length ||
-        reasons.length > 8 || reasons.some(r => typeof r !== "string" || !r.trim() || r.length > 240))
-      throw Error("Unsupported permission or missing justification.");
   }
+  const pricing = ["ui.message.footer", "ui.composer", "ui.sidebar.right", "ui.sidebar.thread"];
+  if (scopes.includes("usage.read") !== pricing.some(s => scopes.includes(s))) {
+    throw Error("Pricing requires usage and display permissions.");
+  }
+  const cleanPermissions = {};
+  for (const scope of scopes) {
+    const reasons = permissions[scope];
+    if (!Object.hasOwn(descriptions, scope) || !Array.isArray(reasons) || !reasons.length ||
+        reasons.length > 8 || reasons.some(r => typeof r !== "string" || !r.trim() || r.length > 240 || unsafeText.test(r))) {
+      throw Error("Unsupported permission or missing justification.");
+    }
+    cleanPermissions[scope] = [...reasons];
+  }
+  // Return only validated manifest fields while hashing exact raw package files.
+  const manifest = {
+    id: raw.id,
+    name: raw.name,
+    version: raw.version,
+    description: raw.description,
+    entry: raw.entry,
+    permissions: cleanPermissions,
+  };
   const digest = createHash("sha256").update(JSON.stringify(files.map(k => [k, contents[k]])));
-  if (requested.some(key=>key.endsWith(".*"))) digest.update(JSON.stringify(scopes.sort()));
+  if (requested.some(key => key.endsWith(".*"))) digest.update(JSON.stringify(scopes.sort()));
   const hash = digest.digest("hex");
   return {manifest, hash, source: contents["plugin.js"]};
+}
+
+function readPackageFile(file) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  const fd = fs.openSync(file, flags);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_FILE_BYTES) {
+      throw Error("Invalid package file.");
+    }
+    const buf = Buffer.alloc(stat.size + 1);
+    let offset = 0;
+    while (offset < buf.length) {
+      const read = fs.readSync(fd, buf, offset, buf.length - offset, offset);
+      if (read === 0) break;
+      offset += read;
+    }
+    if (offset > MAX_FILE_BYTES) throw Error("Invalid package file.");
+    return new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(buf.subarray(0, offset));
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function inspect(root, id) {
   if (typeof id !== "string" || !validId.test(id)) throw Error("Invalid folder name.");
   const dir = path.join(root, id);
-  if (!fs.lstatSync(dir).isDirectory() || fs.readdirSync(dir).length !== files.length)
+  if (!fs.lstatSync(dir).isDirectory() || fs.readdirSync(dir).length !== files.length) {
     throw Error("Expected only manifest.json and plugin.js in a regular directory.");
-  const entries = files.map(name => {
-    const file = path.join(dir, name);
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 262144) throw Error("Invalid package file.");
-    return [name, new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(fs.readFileSync(file))];
-  });
+  }
+  const entries = files.map(name => [name, readPackageFile(path.join(dir, name))]);
   return validate(id, Object.fromEntries(entries));
 }
 
-// Zero host bindings. Only bounded numeric inputs and outputs cross the VM boundary.
-function sandbox(source, manifest) {
-  const runtime = engine.newRuntime();
-  runtime.setMemoryLimit(4 * 1024 * 1024);
-  runtime.setMaxStackSize(128 * 1024);
-  let deadline = Infinity;
-  runtime.setInterruptHandler(() => performance.now() >= deadline);
-  const vm = runtime.newContext();
-  function execute(code) {
-    deadline = performance.now() + 40;
-    const result = vm.evalCode(code);
-    if (result.error) {
-      result.error.dispose();
-      throw Error("Plugin failed or exceeded its execution budget.");
-    }
-    try {
-      if (vm.typeof(result.value) !== "string") throw Error("Expected pricing results.");
-      return vm.getString(result.value);
-    } finally { result.value.dispose(); }
+function validateFeatures(raw, manifest) {
+  if (!isPlainObject(raw)) throw Error("Invalid plugin output.");
+  const features = {views: []};
+  if (Object.keys(layouts).some(scope => Object.hasOwn(manifest.permissions, scope))) {
+    features.css = layoutRules(raw.layout, manifest.permissions);
   }
-  function close() { vm.dispose(); runtime.dispose(); }
-  const features = {close,views:[]};
-  try {
-    execute(source+'\n;"ready"');
-    if (Object.keys(layouts).some(scope=>Object.hasOwn(manifest.permissions,scope))) {
-      features.css = layoutRules(JSON.parse(execute("JSON.stringify(layout())")),manifest.permissions);
-    }
-    if (manifest.permissions[placeholderScope]) {
-      const {underline,accent} = JSON.parse(execute('JSON.stringify(placeholder())'));
-      if (typeof underline !== "boolean" || !["black","inherit"].includes(accent)) throw Error("Invalid placeholder style.");
-      features.placeholder = {underline,accent};
-    }
-    for (const slot of Object.keys(slots)) {
-      if (!Object.hasOwn(manifest.permissions,slot)) continue;
-      features.views.push(validateView(slot,JSON.parse(execute('JSON.stringify(view('+JSON.stringify(slot)+'))'))));
-    }
-    if (!manifest.permissions["usage.read"]) return features;
-    execute('if(typeof price!=="function")throw Error(); "ready"');
-  } catch (error) { close(); throw error; }
-  return {...features, calculate(rows) {
-    const output = JSON.parse(execute("JSON.stringify(" + JSON.stringify(rows) + ".map(entry=>price(entry)))"));
-    if (!Array.isArray(output) || output.length !== rows.length || !output.every(row =>
-      Array.isArray(row) && row.length === 4 && row.every(n => Number.isFinite(n) && n >= 0 && n < 1e9)))
-      throw Error("Invalid plugin output.");
-    return output;
-  }};
+  if (Object.hasOwn(manifest.permissions, placeholderScope)) {
+    features.placeholder = validatePlaceholder(raw.placeholder);
+  }
+  const expectedSlots = Object.keys(slots).filter(slot => Object.hasOwn(manifest.permissions, slot));
+  if (!Array.isArray(raw.views) || raw.views.length !== expectedSlots.length) throw Error("Invalid views.");
+  for (let i = 0; i < expectedSlots.length; i++) {
+    const slot = expectedSlots[i];
+    const item = raw.views[i];
+    if (!isPlainObject(item) || item.scope !== slot) throw Error("Invalid view.");
+    const candidate = slot === "ui.sidebar.thread" ? item.colors : item;
+    features.views.push(validateView(slot, candidate));
+  }
+  return features;
 }
 
-export function download(url) {
-  if (typeof url !== "string" || /[\r\n]/.test(url) || url.length > 2048) throw Error("Invalid link.");
+// Each active plugin gets a dedicated child process and independent QuickJS WASM module.
+function spawnSandbox(source, manifest, options = {}) {
+  const workerPath = options.workerPath ?? DEFAULT_WORKER;
+  const initTimeoutMs = options.initTimeoutMs ?? 5000;
+  const callTimeoutMs = options.callTimeoutMs ?? 500;
+  const child = spawn(process.execPath, [workerPath], {
+    detached: true,
+    stdio: ["pipe", "pipe", "ignore"],
+    env: {},
+  });
+  let closed = false;
+  let exited = false;
+  let buffer = "";
+  let pending = null;
+  let callQueue = Promise.resolve();
+
+  function kill() {
+    if (closed) return;
+    closed = true;
+    if (child.pid && !exited) {
+      try { process.kill(-child.pid, "SIGKILL"); } catch (e) { if (e.code !== "ESRCH") throw e; }
+    }
+  }
+
+  function failPending(error) {
+    if (!pending) return;
+    const current = pending;
+    pending = null;
+    clearTimeout(current.timer);
+    current.reject(error);
+  }
+
+  child.stdin.on("error", () => {});
+  child.on("error", () => {
+    exited = true;
+    failPending(Error("Plugin process failed."));
+  });
+  child.on("exit", () => {
+    exited = true;
+    failPending(Error("Plugin process exited unexpectedly."));
+  });
+  child.stdout.on("data", chunk => {
+    if (closed) return;
+    buffer += chunk.toString("utf8");
+    if (Buffer.byteLength(buffer, "utf8") > MAX_IPC_BYTES) {
+      kill();
+      failPending(Error("Plugin output too large."));
+      return;
+    }
+    const newline = buffer.indexOf("\n");
+    if (newline === -1) return;
+    const line = buffer.slice(0, newline);
+    buffer = buffer.slice(newline + 1);
+    if (!pending) return;
+    const current = pending;
+    pending = null;
+    clearTimeout(current.timer);
+    try {
+      const response = JSON.parse(line);
+      if (!isPlainObject(response) || !response.ok) {
+        current.reject(Error(typeof response?.error === "string" ? response.error : "Plugin failed."));
+      } else {
+        current.resolve(response);
+      }
+    } catch {
+      kill();
+      current.reject(Error("Invalid plugin response."));
+    }
+  });
+
+  function sendRequest(payload, timeoutMs) {
+    if (closed || exited) return Promise.reject(Error("Plugin process is not running."));
+    if (pending) return Promise.reject(Error("Plugin busy."));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        kill();
+        failPending(Error("Plugin failed or exceeded its execution budget."));
+      }, timeoutMs);
+      pending = {resolve, reject, timer};
+      child.stdin.write(JSON.stringify(payload) + "\n");
+    });
+  }
+
+  function call(payload, timeoutMs) {
+    const run = () => sendRequest(payload, timeoutMs);
+    const result = callQueue.then(run, run);
+    callQueue = result.catch(() => {});
+    return result;
+  }
+
+  const ready = call({type: "init", source, permissions: manifest.permissions}, initTimeoutMs)
+    .then(response => {
+      const features = validateFeatures(response.features, manifest);
+      if (!Object.hasOwn(manifest.permissions, "usage.read")) {
+        kill();
+        return {...features, static: true, alive: () => true, close() {}};
+      }
+      return {
+        ...features,
+        pid: child.pid,
+        alive: () => !closed && !exited,
+        close: kill,
+        async calculate(rows) {
+          const res = await call({type: "calculate", rows}, callTimeoutMs);
+          return validateAmounts(res.amounts, rows.length);
+        },
+      };
+    })
+    .catch(error => {
+      kill();
+      throw error;
+    });
+
+  return {ready, cancel: kill};
+}
+
+export function download(url, options = {}) {
+  if (typeof url !== "string" || /[\r\n\0]/.test(url) || url.length > 2048) throw Error("Invalid link.");
+  const script = options.script ?? DEFAULT_DOWNLOADER;
+  const timeoutMs = options.timeoutMs ?? 60000;
+  const maxOutputBytes = options.maxOutputBytes ?? 1024 * 1024;
   return new Promise((resolve, reject) => {
-    const child = spawn("python3", ["-I", "host/download.py"], {timeout:60000, stdio:["pipe","pipe","ignore"]});
+    const child = spawn("python3", ["-I", script], {
+      detached: true,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    let settled = false;
+    let exited = false;
     let output = "";
-    child.stdout.setEncoding("utf8").on("data", chunk => { output += chunk; });
-    child.on("error", reject);
-    child.on("close", () => {
-      try { resolve(JSON.parse(output)); }
-      catch { reject(Error("Download failed. Use a public GitHub repository or direct HTTPS ZIP containing manifest.json and plugin.js.")); }
+    let bytes = 0;
+
+    function kill() {
+      if (child.pid && !exited) {
+        try { process.kill(-child.pid, "SIGKILL"); } catch (e) { if (e.code !== "ESRCH") throw e; }
+      }
+    }
+
+    function fail(message = "Download failed. Use a public GitHub repository or direct HTTPS ZIP containing manifest.json and plugin.js.") {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      kill();
+      reject(Error(message));
+    }
+
+    const timer = setTimeout(() => fail("Download timed out."), timeoutMs);
+    child.stdin.on("error", () => {});
+    child.stdout.on("data", chunk => {
+      bytes += chunk.length;
+      if (bytes > maxOutputBytes) return fail("Download response too large.");
+      output += chunk.toString("utf8");
+    });
+    child.on("error", () => fail());
+    child.on("close", (code, signal) => {
+      exited = true;
+      clearTimeout(timer);
+      if (settled) return;
+      if (code !== 0 || signal !== null) return fail();
+      try {
+        const parsed = JSON.parse(output);
+        settled = true;
+        resolve(parsed);
+      } catch {
+        fail();
+      }
     });
     child.stdin.end(url);
   });
 }
 
 // The launcher passes a one-use digest after interactive terminal confirmation.
-export function registry(root, state, nativeGrant = null) {
-  for (const dir of [root, state]) fs.mkdirSync(dir, {recursive:true, mode:0o700});
+export function registry(root, state, nativeGrant = null, options = {}) {
+  for (const dir of [root, state]) fs.mkdirSync(dir, {recursive: true, mode: 0o700});
   const approvals = path.join(state, "enabled.json");
-  const enabled = new Map(fs.existsSync(approvals) ? JSON.parse(fs.readFileSync(approvals)) : []);
+  const enabled = new Map(fs.existsSync(approvals) ? JSON.parse(fs.readFileSync(approvals, "utf8")) : []);
   const running = new Map();
+  const starting = new Map();
   const errors = new Map();
-  function save() {
-    fs.writeFileSync(approvals+".tmp", JSON.stringify([...enabled]), {mode:0o600});
-    fs.renameSync(approvals+".tmp", approvals);
-  }
-  function stop(id) {
-    running.get(id)?.close();
-    running.delete(id);
-    if (enabled.delete(id)) save();
-  }
-  function list() {
-    const ids = fs.readdirSync(root).filter(id => !id.startsWith("."));
-    for (const id of enabled.keys()) if (!ids.includes(id)) stop(id);
-    return ids.map(id => {
-      try {
-        const {manifest, hash, source} = inspect(root,id);
-        if (enabled.has(id) && enabled.get(id) !== hash) {
-          stop(id);
-          errors.set(id,"Files changed. Review permissions again.");
-        }
-        if (manifest.permissions["native.execute"]) {
-          if (enabled.has(id) || (running.has(id) && running.get(id).hash !== hash)) stop(id);
-        } else {
-          if (running.get(id)?.native) stop(id);
-          if (enabled.has(id) && !running.has(id)) running.set(id,sandbox(source,manifest));
-        }
-        const vm = running.get(id);
-        return {id, manifest, hash, running:!!vm, views:vm?.views, view:vm?.views?.[0], css:vm?.css,
-          placeholder:running.get(id)?.placeholder, error:errors.get(id)};
-      } catch {
-        stop(id);
-        return {id, error:"Invalid or unsupported package. Disabled."};
-      }
-    });
-  }
-  function install(contents) {
-    const id = JSON.parse(contents["manifest.json"]).id;
-    if (typeof id !== "string") throw Error("Missing package ID.");
-    validate(id,contents);
-    const target = path.join(root,id);
-    if (fs.existsSync(target)) throw Error("Already installed. Existing folder preserved.");
-    const dir = fs.mkdtempSync(path.join(root,".install-"));
+  let generation = 0;
+  let dirty = false;
+
+  function save(next = enabled) {
+    const tmp = approvals + ".tmp";
     try {
-      for (const name of files) fs.writeFileSync(path.join(dir,name),contents[name],{flag:"wx",mode:0o600});
-      stop(id);
-      fs.renameSync(dir,target);
+      fs.writeFileSync(tmp, JSON.stringify([...next]), {mode: 0o600});
+      fs.renameSync(tmp, approvals);
+      dirty = false;
     } catch (error) {
-      fs.rmSync(dir,{recursive:true});
+      try { fs.rmSync(tmp, {force: true}); } catch {}
       throw error;
     }
   }
-  function change(action,id,hash) {
+
+  function flushDirty() {
+    if (!dirty) return;
+    try { save(enabled); } catch {}
+  }
+
+  function stopRuntime(id) {
+    starting.get(id)?.cancel();
+    starting.delete(id);
+    running.get(id)?.close();
+    running.delete(id);
+  }
+
+  function stop(id) {
+    stopRuntime(id);
+    if (enabled.delete(id)) {
+      try {
+        save(enabled);
+      } catch (error) {
+        dirty = true;
+        errors.set(id, "Plugin stopped, but failed to save disabled state.");
+        throw error;
+      }
+    }
+  }
+
+  function stopQuietly(id, fallbackMessage) {
+    try {
+      stop(id);
+    } catch {
+      errors.set(id, fallbackMessage ?? "Plugin stopped, but failed to save disabled state.");
+    }
+  }
+
+  async function ensureSandbox(id, hash, source, manifest) {
+    const existing = starting.get(id);
+    if (existing) return existing.ready;
+    const gen = generation;
+    const pending = spawnSandbox(source, manifest, options);
+    const ready = pending.ready.then(vm => {
+      if (gen === generation && enabled.get(id) === hash && !running.has(id)) {
+        running.set(id, vm);
+        return vm;
+      }
+      vm.close();
+      return running.get(id) ?? null;
+    }).finally(() => {
+      if (starting.get(id) === entry) starting.delete(id);
+    });
+    const entry = {ready, cancel: pending.cancel};
+    starting.set(id, entry);
+    return ready;
+  }
+
+  function disableAll() {
+    generation++;
+    for (const pending of starting.values()) pending.cancel();
+    starting.clear();
+    for (const vm of running.values()) vm.close();
+    running.clear();
+    errors.clear();
+    if (enabled.size || dirty) {
+      enabled.clear();
+      try {
+        save(enabled);
+      } catch (error) {
+        dirty = true;
+        throw error;
+      }
+    }
+  }
+
+  async function list() {
+    flushDirty();
+    const ids = fs.readdirSync(root).filter(id => !id.startsWith(".")).sort();
+    for (const id of [...enabled.keys()]) {
+      if (!ids.includes(id)) stopQuietly(id);
+    }
+    const items = [];
+    for (const id of ids) {
+      try {
+        const {manifest, hash, source} = inspect(root, id);
+        if (enabled.has(id) && enabled.get(id) !== hash) {
+          stopQuietly(id);
+          errors.set(id, "Files changed. Review permissions again.");
+        }
+        if (manifest.permissions["native.execute"]) {
+          if (enabled.has(id) || (running.has(id) && running.get(id).hash !== hash)) stopQuietly(id);
+        } else {
+          const current = running.get(id);
+          if (current?.native) {
+            stopQuietly(id);
+          } else if (current && current.alive && !current.alive()) {
+            stopQuietly(id);
+            errors.set(id, "Plugin stopped after a runtime or output error.");
+          }
+          if (enabled.has(id) && !running.has(id)) {
+            await ensureSandbox(id, hash, source, manifest);
+          }
+        }
+        const vm = running.get(id);
+        items.push({
+          id,
+          manifest,
+          hash,
+          running: !!vm,
+          views: vm?.views,
+          view: vm?.views?.[0],
+          css: vm?.css,
+          placeholder: vm?.placeholder,
+          error: errors.get(id),
+        });
+      } catch {
+        stopQuietly(id);
+        items.push({id, error: "Invalid or unsupported package. Disabled."});
+      }
+    }
+    return items;
+  }
+
+  function install(contents) {
+    if (!isPlainObject(contents) || typeof contents["manifest.json"] !== "string" || typeof contents["plugin.js"] !== "string") {
+      throw Error("Invalid package contents.");
+    }
+    const id = JSON.parse(contents["manifest.json"]).id;
+    if (typeof id !== "string") throw Error("Missing package ID.");
+    validate(id, contents);
+    const target = path.join(root, id);
+    try {
+      fs.lstatSync(target);
+      throw Error("Already installed. Existing folder preserved.");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    const dir = fs.mkdtempSync(path.join(root, ".install-"));
+    try {
+      for (const name of files) fs.writeFileSync(path.join(dir, name), contents[name], {flag: "wx", mode: 0o600});
+      stop(id);
+      fs.renameSync(dir, target);
+    } catch (error) {
+      fs.rmSync(dir, {recursive: true, force: true});
+      throw error;
+    }
+  }
+
+  async function change(action, id, hash) {
     if (action === "disable") return stop(id);
-    const pkg = inspect(root,id);
+    const pkg = inspect(root, id);
     if (pkg.hash !== hash) throw Error("Files changed. Refresh before approving.");
     stop(id);
     errors.delete(id);
     if (action === "enable") {
       if (pkg.manifest.permissions["native.execute"]) throw Error("Separate native approval required.");
-      const vm = sandbox(pkg.source,pkg.manifest);
-      running.set(id,vm);
-      enabled.set(id,hash);
-      save();
+      const gen = generation;
+      const pending = spawnSandbox(pkg.source, pkg.manifest, options);
+      const entry = {ready: pending.ready, cancel: pending.cancel};
+      starting.set(id, entry);
+      let vm;
+      try {
+        vm = await pending.ready;
+      } finally {
+        if (starting.get(id) === entry) starting.delete(id);
+      }
+      if (!vm || gen !== generation || running.has(id)) {
+        vm?.close();
+        return;
+      }
+      const next = new Map(enabled);
+      next.set(id, hash);
+      try {
+        save(next);
+      } catch (error) {
+        vm.close();
+        throw error;
+      }
+      enabled.set(id, hash);
+      running.set(id, vm);
     } else if (action === "enableNative") {
-      if (!pkg.manifest.permissions["native.execute"] || nativeGrant !== pkg.hash)
-        throw Error("Restart with ./start.sh --native "+id+" and approve in the terminal first.");
+      if (!pkg.manifest.permissions["native.execute"] || nativeGrant !== pkg.hash) {
+        throw Error("Restart with ./start.sh --native " + id + " and approve in the terminal first.");
+      }
       nativeGrant = null;
-      const child = spawn(process.execPath,["--input-type=module","-"],{
-        cwd:path.join(root,id), detached:true, stdio:["pipe","ignore","ignore"]
+      const child = spawn(process.execPath, ["--input-type=module", "-"], {
+        cwd: path.join(root, id),
+        detached: true,
+        stdio: ["pipe", "ignore", "ignore"],
       });
-      const session = {native:true,hash,close(){
-        if (child.pid) {
-          try { process.kill(-child.pid,"SIGKILL"); } catch (e) { if (e.code !== "ESRCH") throw e; }
-        }
-      }};
-      running.set(id,session);
+      let closed = false;
+      const session = {
+        native: true,
+        hash,
+        close() {
+          if (closed) return;
+          closed = true;
+          if (child.pid) {
+            try { process.kill(-child.pid, "SIGKILL"); } catch (e) { if (e.code !== "ESRCH") throw e; }
+          }
+        },
+      };
+      running.set(id, session);
       function finished() {
         if (running.get(id) !== session) return;
-        stop(id);
-        errors.set(id,"Native process exited. Restart and approve again to run it.");
+        stopQuietly(id);
+        errors.set(id, "Native process exited. Restart and approve again to run it.");
       }
-      child.once("error",finished);
-      child.once("exit",finished);
-      child.stdin.on("error",finished);
+      child.once("error", finished);
+      child.once("exit", finished);
+      child.stdin.on("error", finished);
       child.stdin.end(pkg.source);
     } else if (action === "remove") {
-      fs.renameSync(path.join(root,id),path.join(root,".removed-"+id+"-"+randomUUID()));
-    } else throw Error("Unknown action.");
+      fs.renameSync(path.join(root, id), path.join(root, ".removed-" + id + "-" + randomUUID()));
+    } else {
+      throw Error("Unknown action.");
+    }
   }
-  function calculate(rows) {
+
+  async function calculate(rows) {
     if (!Array.isArray(rows) || rows.length > 512) throw Error("Invalid batch.");
-    const clean = rows.map(({counts,rates}) => {
-      for (const values of [counts,rates]) if (!Array.isArray(values) || values.length !== 4 ||
-          !values.every(n=>Number.isFinite(n) && n>=0)) throw Error("Invalid pricing data.");
-      return {counts,rates};
+    const clean = rows.map(row => {
+      if (!isPlainObject(row)) throw Error("Invalid pricing data.");
+      const {counts, rates} = row;
+      for (const values of [counts, rates]) {
+        if (!Array.isArray(values) || values.length !== 4 || !values.every(n => Number.isFinite(n) && n >= 0)) {
+          throw Error("Invalid pricing data.");
+        }
+      }
+      return {counts, rates};
     });
     const result = [];
-    for (const item of list().filter(p => p.running)) {
+    for (const item of (await list()).filter(p => p.running)) {
+      const scopes = Object.keys(item.manifest.permissions);
+      if (!scopes.includes("usage.read")) continue;
+      const vm = running.get(item.id);
+      if (!vm) continue;
       try {
-        const scopes = Object.keys(item.manifest.permissions);
-        if (scopes.includes("usage.read")) result.push({id:item.id, scopes, amounts:running.get(item.id).calculate(clean)});
+        result.push({id: item.id, scopes, amounts: await vm.calculate(clean)});
       } catch {
-        stop(item.id);
-        errors.set(item.id,"Plugin stopped after a runtime or output error.");
+        if (running.get(item.id) === vm) {
+          stopQuietly(item.id);
+          errors.set(item.id, "Plugin stopped after a runtime or output error.");
+        }
       }
     }
     return result;
   }
-  return {list,install,change,calculate,close(){
-    for (const vm of running.values()) vm.close();
-    running.clear();
-  }};
+
+  return {
+    list,
+    install,
+    change,
+    disableAll,
+    calculate,
+    close() {
+      generation++;
+      for (const pending of starting.values()) pending.cancel();
+      starting.clear();
+      for (const vm of running.values()) vm.close();
+      running.clear();
+    },
+  };
 }
 
-export function nativeDigest(root,id) {
-  const pkg = inspect(root,id);
+export function nativeDigest(root, id) {
+  const pkg = inspect(root, id);
   if (!pkg.manifest.permissions["native.execute"]) throw Error("Not a native plugin.");
   return pkg.hash;
 }
