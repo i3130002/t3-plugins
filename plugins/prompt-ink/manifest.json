@@ -1,0 +1,10 @@
+{
+  "id": "prompt-ink",
+  "name": "Prompt Ink",
+  "version": "1.0.0",
+  "description": "Underline “Ask anything” and make “anything” black in the empty composer.",
+  "entry": "plugin.js",
+  "permissions": {
+    "ui.composer.placeholder": ["Style the English placeholder while the message box is empty."]
+  }
+}

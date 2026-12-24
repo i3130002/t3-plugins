@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$0")"
+desktop="$PWD/.local/desktop/opt/T3 Code (Nightly)/t3code"
+[[ -x "$desktop" && -f frontend/index.html ]] || { echo "Run ./install.sh first."; exit 1; }
+exec 9>.local/lock
+flock -n 9 || { echo "The experimental profile is already in use."; exit 1; }
+node host/server.mjs 9>&- &
+host=$!
+trap 'kill "$host" 2>/dev/null || true' EXIT
+for ((i=0; i<100; i++)); do
+  kill -0 "$host" || exit 1
+  [[ -f .plugin-state/ready-$host ]] && break
+  sleep .1
+done
+[[ -f .plugin-state/ready-$host ]] || { echo "Companion did not start."; exit 1; }
+rm ".plugin-state/ready-$host"
+unset ELECTRON_RUN_AS_NODE
+export HOME="$PWD/.local/profile"
+export XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache" XDG_DATA_HOME="$HOME/data"
+export T3CODE_HOME="$HOME"
+"$desktop" --ozone-platform=x11 9>&-

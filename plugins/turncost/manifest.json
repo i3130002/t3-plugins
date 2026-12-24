@@ -1,0 +1,12 @@
+{
+  "id": "turncost",
+  "name": "TurnCost",
+  "version": "1.0.0",
+  "description": "Estimate each response and thread in USD, including cache savings.",
+  "entry": "plugin.js",
+  "permissions": {
+    "usage.read": ["Calculate costs from token counts and public rates.", "Compare cached and uncached costs."],
+    "ui.message.footer": ["Show the response estimate next to the timestamp."],
+    "ui.composer": ["Show the thread total below the model."]
+  }
+}

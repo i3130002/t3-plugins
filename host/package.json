@@ -1,0 +1,6 @@
+{
+  "name": "t3-local-plugin-host",
+  "private": true,
+  "type": "module",
+  "dependencies": {"quickjs-emscripten": "0.32.0"}
+}
