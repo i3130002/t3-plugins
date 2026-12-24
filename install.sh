@@ -14,12 +14,61 @@ version=0.1.18-nightly.20261224.6717
 deb="T3-Code-$version-amd64.deb"
 if [[ ! -f "$deb" ]] || ! sha256sum --check --status digest 2>/dev/null; then
   url="https://github.com/pingdotgg/t3code/releases/download/v$version/$deb"
-  curl -q -fsSL --proto '=https' --retry 2 --output ".local/download.deb" "$url"
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 2 --output ".local/download.deb" "$url"
   mv .local/download.deb "$deb"
 fi
 sha256sum --check digest
 npm ci --prefix host --ignore-scripts --no-fund --no-audit
-dpkg-deb -x "$deb" .local/desktop
-node extract.mjs ".local/desktop/opt/T3 Code (Nightly)/resources/app.asar"
+
+stage=$(mktemp -d .local/stage.XXXXXX)
+stage_desktop="$stage/desktop"
+stage_frontend="$stage/frontend"
+backup_desktop="$stage/backup-desktop"
+backup_frontend="$stage/backup-frontend"
+had_desktop=0
+had_frontend=0
+swapped_desktop=0
+swapped_frontend=0
+committed=0
+
+cleanup() {
+  if (( ! committed )); then
+    if (( had_frontend )); then
+      if [[ -e "$backup_frontend" ]]; then
+        rm -rf frontend
+        mv "$backup_frontend" frontend
+      fi
+    elif (( swapped_frontend )); then
+      rm -rf frontend
+    fi
+    if (( had_desktop )); then
+      if [[ -e "$backup_desktop" ]]; then
+        rm -rf .local/desktop
+        mv "$backup_desktop" .local/desktop
+      fi
+    elif (( swapped_desktop )); then
+      rm -rf .local/desktop
+    fi
+  fi
+  rm -rf "$stage"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+dpkg-deb -x "$deb" "$stage_desktop"
+node extract.mjs "$stage_desktop/opt/T3 Code (Nightly)/resources/app.asar" "$stage_frontend"
+
+[[ -e .local/desktop ]] && had_desktop=1
+swapped_desktop=1
+(( had_desktop )) && mv .local/desktop "$backup_desktop"
+mv "$stage_desktop" .local/desktop
+
+[[ -e frontend ]] && had_frontend=1
+swapped_frontend=1
+(( had_frontend )) && mv frontend "$backup_frontend"
+mv "$stage_frontend" frontend
+
 node host/setup.mjs
+committed=1
 echo "Ready. Run ./start.sh to open the second window."
