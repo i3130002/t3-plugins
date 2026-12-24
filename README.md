@@ -1,14 +1,53 @@
 # T3 Plugins
 
-| [▶ TurnCost · 0:41](docs/media/turncost.mp4) | [▶ Install alongside T3 Code · 1:10](docs/media/install.mp4) |
-| :---: | :---: |
-| [![See the cost of each reply and the thread total](docs/media/turncost-preview.gif)](docs/media/turncost.mp4) | [![Set up a second window and connect your existing threads](docs/media/install-preview.gif)](docs/media/install.mp4) |
+<details open>
+<summary><strong>TurnCost · 0:41</strong></summary>
 
-| [▶ Project Pulse · 0:41](docs/media/project-pulse.mp4) | [▶ Thread Badges · 0:41](docs/media/thread-badges.mp4) | [▶ Usage Dashboard · 0:41](docs/media/usage-dashboard.mp4) |
-| :---: | :---: | :---: |
-| [![Activity by project](docs/media/project-pulse-preview.gif)](docs/media/project-pulse.mp4) | [![Status and cost by thread](docs/media/thread-badges-preview.gif)](docs/media/thread-badges.mp4) | [![Thread totals and cache savings](docs/media/usage-dashboard-preview.gif)](docs/media/usage-dashboard.mp4) |
+https://github.com/user-attachments/assets/7d845779-7011-4f3d-b729-3b32ec8a2a5f
 
-Select a preview for the full video with narration. Short clips also cover the [plugin manager](docs/media/manager.mp4) and [Prompt Ink](docs/media/prompt.mp4).
+</details>
+
+<details>
+<summary><strong>Install alongside T3 Code · 1:10</strong></summary>
+
+https://github.com/user-attachments/assets/be96ca70-0723-412a-bef8-b6ecebcd646a
+
+</details>
+
+<details>
+<summary><strong>Project Pulse · 0:41</strong></summary>
+
+https://github.com/user-attachments/assets/0cace70c-ec3a-4100-952d-52283f9a07f4
+
+</details>
+
+<details>
+<summary><strong>Thread Badges · 0:41</strong></summary>
+
+https://github.com/user-attachments/assets/f64012b0-7128-4cfc-a65b-51ddfa2b7768
+
+</details>
+
+<details>
+<summary><strong>Usage Dashboard · 0:41</strong></summary>
+
+https://github.com/user-attachments/assets/aae9c26b-c950-484e-9035-a39119d5edd3
+
+</details>
+
+<details>
+<summary><strong>Plugin manager</strong></summary>
+
+https://github.com/user-attachments/assets/2f199d48-a38c-4470-93b6-f6c58ff526f1
+
+</details>
+
+<details>
+<summary><strong>Prompt Ink</strong></summary>
+
+https://github.com/user-attachments/assets/fed26981-91d0-4780-9778-36f45ddf70bc
+
+</details>
 
 I wanted to know what each answer in T3 Code would cost at API rates. The context meter couldn't tell me that, so I put a price next to the timestamp. Then I wanted a way to turn it off.
 
