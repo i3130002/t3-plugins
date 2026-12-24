@@ -1,12 +1,18 @@
 # T3 Plugins
 
+| [▶ TurnCost · 0:41](docs/media/turncost.mp4) | [▶ Install alongside T3 Code · 1:10](docs/media/install.mp4) |
+| :---: | :---: |
+| [![See the cost of each reply and the thread total](docs/media/turncost-preview.gif)](docs/media/turncost.mp4) | [![Set up a second window and connect your existing threads](docs/media/install-preview.gif)](docs/media/install.mp4) |
+
+| [▶ Project Pulse · 0:41](docs/media/project-pulse.mp4) | [▶ Thread Badges · 0:41](docs/media/thread-badges.mp4) | [▶ Usage Dashboard · 0:41](docs/media/usage-dashboard.mp4) |
+| :---: | :---: | :---: |
+| [![Activity by project](docs/media/project-pulse-preview.gif)](docs/media/project-pulse.mp4) | [![Status and cost by thread](docs/media/thread-badges-preview.gif)](docs/media/thread-badges.mp4) | [![Thread totals and cache savings](docs/media/usage-dashboard-preview.gif)](docs/media/usage-dashboard.mp4) |
+
+Select a preview for the full video with narration. Short clips also cover the [plugin manager](docs/media/manager.mp4) and [Prompt Ink](docs/media/prompt.mp4).
+
 I wanted to know what each answer in T3 Code would cost at API rates. The context meter couldn't tell me that, so I put a price next to the timestamp. Then I wanted a way to turn it off.
 
 This repo gives you a second T3 Code window with a plugin manager. Keep your usual window open. You can connect both to the same server and compare the same thread side by side.
-
-![TurnCost showing the cost of a reply and the whole thread](docs/media/cost.gif)
-
-[Watch the TurnCost video](docs/media/cost.mp4) · [Plugin manager](docs/media/manager.mp4) · [Prompt Ink](docs/media/prompt.mp4)
 
 **Experimental · Linux x86-64 · X11 or XWayland.** This is an unofficial project. It uses the [custom frontend option in T3 Code](https://t3.codes/docs/custom-frontends) and a [specific Nightly build](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18-nightly.20261224.6717). I tested it on Linux with Node 24. Other Nightlies can change how thread data reaches the UI.
 
