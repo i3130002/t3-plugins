@@ -1,0 +1,11 @@
+{
+  "id": "usage-dashboard",
+  "name": "Usage Dashboard",
+  "version": "1.0.0",
+  "description": "Track estimated cost, cache hits and tokens in the thread details panel.",
+  "entry": "plugin.js",
+  "permissions": {
+    "usage.read": ["Calculate an estimated USD total from token counts and public rates."],
+    "ui.sidebar.right": ["Display a compact usage card in thread details."]
+  }
+}

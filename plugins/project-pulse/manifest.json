@@ -1,0 +1,10 @@
+{
+  "id": "project-pulse",
+  "name": "Project Pulse",
+  "version": "1.0.0",
+  "description": "See running threads, active agents and requests for attention under expanded project folders.",
+  "entry": "plugin.js",
+  "permissions": {
+    "ui.sidebar.project": ["Show an activity summary for the rows in each expanded group."]
+  }
+}

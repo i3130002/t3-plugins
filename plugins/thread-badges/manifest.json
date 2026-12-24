@@ -1,0 +1,11 @@
+{
+  "id": "thread-badges",
+  "name": "Thread Badges",
+  "version": "1.0.0",
+  "description": "Color-code thread activity and show the estimated cost beside each loaded thread.",
+  "entry": "plugin.js",
+  "permissions": {
+    "usage.read": ["Estimate costs from each loaded thread’s token counts and public rates."],
+    "ui.sidebar.thread": ["Attach a status dot and the available estimate to each thread row."]
+  }
+}

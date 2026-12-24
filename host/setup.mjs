@@ -13,7 +13,7 @@ fs.writeFileSync(file,JSON.stringify(settings),{mode:0o600});
 
 const root = path.join(os.homedir(),".t3/plugins");
 fs.mkdirSync(root,{recursive:true,mode:0o700});
-for (const name of ["turncost","prompt-ink"]) {
+for (const name of ["turncost","prompt-ink","project-pulse","usage-dashboard","thread-badges"]) {
   const target = path.join(root,name);
   if (fs.existsSync(target)) continue;
   fs.mkdirSync(target,{mode:0o700});
