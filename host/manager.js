@@ -79,12 +79,8 @@ function updatePending(items) {
   pendingCount = items.filter(item=>item.hash && !reviewed.has(item.hash)).length;
   document.querySelectorAll("[data-plugin-link] button").forEach(updateBadge);
 }
-const descriptions = {
-  "ui.composer.placeholder":"Style the empty prompt without reading drafts",
-  "usage.read":"Read token counts and public rates for loaded turns",
-  "ui.message.footer":"Display a price beside response timestamps",
-  "ui.composer":"Display a total beneath the model",
-};
+const layoutStyle = document.createElement("style");
+document.head.append(layoutStyle);
 
 function element(parent, tag, text, className = "") {
   const child = document.createElement(tag);
@@ -98,10 +94,11 @@ function review(card, item) {
   const panel = element(card,"details","");
   element(panel,"summary","Permissions and file integrity");
   for (const [scope,reasons] of Object.entries(item.manifest.permissions)) {
-    element(panel,"b",descriptions[scope]);
-    for (const reason of reasons) element(panel,"div","• " + reason);
+    element(panel,"b",scope+" — "+descriptions[scope]);
+    for (const reason of reasons) element(panel,"div","Author’s reason: " + reason);
   }
-  element(panel,"small","No message text, titles, settings, files, network or direct UI access.");
+  if (!item.manifest.permissions["native.execute"])
+    element(panel,"small","No message text, titles, settings, files, network or direct UI access.");
   element(panel,"small","SHA-256 · "+item.hash);
   return panel;
 }
@@ -113,6 +110,11 @@ function renderCard(item) {
   element(card,"strong",manifest?.name ?? id);
   if (item.error) element(card,"p",item.error,"warn");
   if (!manifest) return;
+  const native = !!manifest.permissions["native.execute"];
+  if (native) {
+    element(card,"p","UNRESTRICTED · "+descriptions["native.execute"],"warn");
+    element(card,"p","One launch only. Start with ./start.sh --native "+id+". Disabling cannot undo changes or guarantee all processes stop.");
+  }
   element(card,"p",manifest.version+" · "+manifest.description);
   const panel = review(card,item);
   panel.ontoggle = () => {
@@ -125,9 +127,10 @@ function renderCard(item) {
   const toggle = element(actions,"button",running ? "Disable" : "Review & enable","primary");
   toggle.onclick = () => {
     if (running) return refresh("disable",{id,hash});
-    if (toggle.textContent === "Approve & enable" && panel.open) return refresh("enable",{id,hash});
+    const confirm = native ? "Run unrestricted code" : "Approve & enable";
+    if (toggle.textContent === confirm && panel.open) return refresh(native?"enableNative":"enable",{id,hash});
     panel.open = true;
-    toggle.textContent = "Approve & enable";
+    toggle.textContent = confirm;
     toggle.scrollIntoView({block:"nearest"});
   };
   const remove = element(actions,"button","Uninstall","remove");
@@ -140,8 +143,11 @@ function renderCard(item) {
 
 function setActive(items) {
   updatePending(items);
+  const css = items.filter(item=>item.running && item.css).map(item=>item.css).join("\n");
+  if (layoutStyle.textContent !== css) layoutStyle.textContent = css;
+  setSidebarViews(items.flatMap(item=>(item.views??[]).map(view=>({hash:item.hash,running:item.running,view}))));
   applyPlaceholderIfChanged(items.find(item=>item.placeholder)?.placeholder);
-  const signature = items.filter(item=>item.running && !item.placeholder).map(item=>item.hash).join(",");
+  const signature = items.filter(item=>item.running && item.manifest.permissions["usage.read"]).map(item=>item.hash).join(",");
   if (signature === active) return;
   active = signature;
   resetPrices();
@@ -245,6 +251,8 @@ async function syncRegistry() {
     setActive(items);
     if (dialog.isConnected && previous !== items.map(p=>p.hash+String(p.running)).join(",")) await refresh();
   } catch {
+    layoutStyle.textContent = "";
+    setSidebarViews([]);
     applyPlaceholderIfChanged();
     if (active) { active = ""; resetPrices(); }
   }

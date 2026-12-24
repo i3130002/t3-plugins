@@ -193,6 +193,7 @@ function displayCost() {
   const path = location.hash.startsWith("#/") ? location.hash.slice(1) : location.pathname;
   const [, environment, id] = path.split(/[?#]/)[0].split("/");
   const costs = threadCosts.get(environment + ":" + id);
+  updateSidebars(costs);
   for (const model of document.querySelectorAll(modelSelector)) labelCost(model, costs?.total, "Thread");
   for (const row of document.querySelectorAll(replySelector)) {
     const time = row.querySelector(timestampSelector);
@@ -230,6 +231,9 @@ async function calculateCosts(thread, snapshot) {
   const costs = {responses:new Map()};
   for (const {id,scopes,priced} of results.values()) {
     const cost = group => ({...estimate(group,priced),plugin:id==="turncost"?"TurnCost":id});
+    for (const slot of ["ui.sidebar.right","ui.sidebar.thread"]) {
+      if (scopes.includes(slot) && !costs[slot]) costs[slot] = cost(turns);
+    }
     if (scopes.includes("ui.composer")) (costs.total ??= []).push(cost(turns));
     if (scopes.includes("ui.message.footer")) for (const [message,group] of groups) {
       if (!costs.responses.has(message)) costs.responses.set(message,[]);

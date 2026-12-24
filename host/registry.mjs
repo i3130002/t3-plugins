@@ -3,11 +3,29 @@ import path from "node:path";
 import {createHash, randomUUID} from "node:crypto";
 import {spawn} from "node:child_process";
 import {getQuickJS} from "quickjs-emscripten";
+import {descriptions,layouts,layoutRules,expandPermissions} from "./permissions.mjs";
 
 const engine = await getQuickJS();
 const files = ["manifest.json", "plugin.js"];
-const capabilities = ["usage.read", "ui.message.footer", "ui.composer"];
 const placeholderScope = "ui.composer.placeholder";
+const slots = {
+  "ui.sidebar.project":["running","agents","attention"],
+  "ui.sidebar.right":["input","output","savings"],
+  "ui.sidebar.thread":[],
+};
+
+function validateView(scope, view) {
+  const palette = ["teal","amber","slate","rose"];
+  if (scope === "ui.sidebar.thread") {
+    const states = ["running","attention","idle","failed"];
+    if (states.some(state=>!palette.includes(view[state]))) throw Error("Invalid badge color.");
+    return {scope, colors:Object.fromEntries(states.map(s=>[s,view[s]]))};
+  }
+  const {metrics,accent} = view;
+  if (!Array.isArray(metrics) || !metrics.length || new Set(metrics).size !== metrics.length ||
+      metrics.some(m=>!slots[scope].includes(m)) || !palette.includes(accent)) throw Error("Invalid metrics.");
+  return {scope,metrics,accent};
+}
 const validId = /^[a-z][a-z0-9-]{0,47}$/;
 
 function validate(id, contents) {
@@ -18,16 +36,23 @@ function validate(id, contents) {
     if (typeof manifest[key] !== "string" || !manifest[key].trim() || manifest[key].length > 180)
       throw Error("Invalid " + key);
   }
-  const scopes = Object.keys(manifest.permissions ?? {});
-  const placeholder = scopes.length === 1 && scopes[0] === placeholderScope;
-  if (!placeholder && (!scopes.includes("usage.read") || scopes.length < 2)) throw Error("Expected usage and display scopes.");
+  const requested = Object.keys(manifest.permissions??{});
+  manifest.permissions = expandPermissions(manifest.permissions);
+  const scopes = Object.keys(manifest.permissions);
+  if (!scopes.length || (scopes.includes("native.execute") && scopes.length !== 1))
+    throw Error("Native permission must be requested alone.");
+  const pricing = ["ui.message.footer","ui.composer","ui.sidebar.right","ui.sidebar.thread"];
+  if (scopes.includes("usage.read") !== pricing.some(s=>scopes.includes(s)))
+    throw Error("Pricing requires usage and display permissions.");
   for (const scope of scopes) {
     const reasons = manifest.permissions[scope];
-    if ((!placeholder && !capabilities.includes(scope)) || !Array.isArray(reasons) || !reasons.length ||
+    if (!Object.hasOwn(descriptions,scope) || !Array.isArray(reasons) || !reasons.length ||
         reasons.length > 8 || reasons.some(r => typeof r !== "string" || !r.trim() || r.length > 240))
       throw Error("Unsupported permission or missing justification.");
   }
-  const hash = createHash("sha256").update(JSON.stringify(files.map(k => [k, contents[k]]))).digest("hex");
+  const digest = createHash("sha256").update(JSON.stringify(files.map(k => [k, contents[k]])));
+  if (requested.some(key=>key.endsWith(".*"))) digest.update(JSON.stringify(scopes.sort()));
+  const hash = digest.digest("hex");
   return {manifest, hash, source: contents["plugin.js"]};
 }
 
@@ -66,15 +91,25 @@ function sandbox(source, manifest) {
     } finally { result.value.dispose(); }
   }
   function close() { vm.dispose(); runtime.dispose(); }
+  const features = {close,views:[]};
   try {
-    if (manifest.permissions[placeholderScope]) {
-      const {underline,accent} = JSON.parse(execute(source + '\n;JSON.stringify(placeholder())'));
-      if (typeof underline !== "boolean" || !["black","inherit"].includes(accent)) throw Error("Invalid placeholder style.");
-      return {close, placeholder:{underline,accent}};
+    execute(source+'\n;"ready"');
+    if (Object.keys(layouts).some(scope=>Object.hasOwn(manifest.permissions,scope))) {
+      features.css = layoutRules(JSON.parse(execute("JSON.stringify(layout())")),manifest.permissions);
     }
-    execute(source + '\n;if(typeof price!=="function")throw Error(); "ready"');
+    if (manifest.permissions[placeholderScope]) {
+      const {underline,accent} = JSON.parse(execute('JSON.stringify(placeholder())'));
+      if (typeof underline !== "boolean" || !["black","inherit"].includes(accent)) throw Error("Invalid placeholder style.");
+      features.placeholder = {underline,accent};
+    }
+    for (const slot of Object.keys(slots)) {
+      if (!Object.hasOwn(manifest.permissions,slot)) continue;
+      features.views.push(validateView(slot,JSON.parse(execute('JSON.stringify(view('+JSON.stringify(slot)+'))'))));
+    }
+    if (!manifest.permissions["usage.read"]) return features;
+    execute('if(typeof price!=="function")throw Error(); "ready"');
   } catch (error) { close(); throw error; }
-  return {close, calculate(rows) {
+  return {...features, calculate(rows) {
     const output = JSON.parse(execute("JSON.stringify(" + JSON.stringify(rows) + ".map(entry=>price(entry)))"));
     if (!Array.isArray(output) || output.length !== rows.length || !output.every(row =>
       Array.isArray(row) && row.length === 4 && row.every(n => Number.isFinite(n) && n >= 0 && n < 1e9)))
@@ -98,7 +133,8 @@ export function download(url) {
   });
 }
 
-export function registry(root, state) {
+// The launcher passes a one-use digest after interactive terminal confirmation.
+export function registry(root, state, nativeGrant = null) {
   for (const dir of [root, state]) fs.mkdirSync(dir, {recursive:true, mode:0o700});
   const approvals = path.join(state, "enabled.json");
   const enabled = new Map(fs.existsSync(approvals) ? JSON.parse(fs.readFileSync(approvals)) : []);
@@ -123,8 +159,15 @@ export function registry(root, state) {
           stop(id);
           errors.set(id,"Files changed. Review permissions again.");
         }
-        if (enabled.has(id) && !running.has(id)) running.set(id,sandbox(source,manifest));
-        return {id, manifest, hash, running:running.has(id), placeholder:running.get(id)?.placeholder, error:errors.get(id)};
+        if (manifest.permissions["native.execute"]) {
+          if (enabled.has(id) || (running.has(id) && running.get(id).hash !== hash)) stop(id);
+        } else {
+          if (running.get(id)?.native) stop(id);
+          if (enabled.has(id) && !running.has(id)) running.set(id,sandbox(source,manifest));
+        }
+        const vm = running.get(id);
+        return {id, manifest, hash, running:!!vm, views:vm?.views, view:vm?.views?.[0], css:vm?.css,
+          placeholder:running.get(id)?.placeholder, error:errors.get(id)};
       } catch {
         stop(id);
         return {id, error:"Invalid or unsupported package. Disabled."};
@@ -154,10 +197,33 @@ export function registry(root, state) {
     stop(id);
     errors.delete(id);
     if (action === "enable") {
+      if (pkg.manifest.permissions["native.execute"]) throw Error("Separate native approval required.");
       const vm = sandbox(pkg.source,pkg.manifest);
       running.set(id,vm);
       enabled.set(id,hash);
       save();
+    } else if (action === "enableNative") {
+      if (!pkg.manifest.permissions["native.execute"] || nativeGrant !== pkg.hash)
+        throw Error("Restart with ./start.sh --native "+id+" and approve in the terminal first.");
+      nativeGrant = null;
+      const child = spawn(process.execPath,["--input-type=module","-"],{
+        cwd:path.join(root,id), detached:true, stdio:["pipe","ignore","ignore"]
+      });
+      const session = {native:true,hash,close(){
+        if (child.pid) {
+          try { process.kill(-child.pid,"SIGKILL"); } catch (e) { if (e.code !== "ESRCH") throw e; }
+        }
+      }};
+      running.set(id,session);
+      function finished() {
+        if (running.get(id) !== session) return;
+        stop(id);
+        errors.set(id,"Native process exited. Restart and approve again to run it.");
+      }
+      child.once("error",finished);
+      child.once("exit",finished);
+      child.stdin.on("error",finished);
+      child.stdin.end(pkg.source);
     } else if (action === "remove") {
       fs.renameSync(path.join(root,id),path.join(root,".removed-"+id+"-"+randomUUID()));
     } else throw Error("Unknown action.");
@@ -181,5 +247,14 @@ export function registry(root, state) {
     }
     return result;
   }
-  return {list,install,change,calculate};
+  return {list,install,change,calculate,close(){
+    for (const vm of running.values()) vm.close();
+    running.clear();
+  }};
+}
+
+export function nativeDigest(root,id) {
+  const pkg = inspect(root,id);
+  if (!pkg.manifest.permissions["native.execute"]) throw Error("Not a native plugin.");
+  return pkg.hash;
 }

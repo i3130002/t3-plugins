@@ -1,11 +1,23 @@
 import fs from "node:fs";
 import path from "node:path";
 
+// Expose status without parsing translated row labels or reading conversation titles.
+function attachSidebar(assets) {
+  const file = path.join(assets, fs.readdirSync(assets).find(name=>/^main-.*\.js$/.test(name)));
+  const source = fs.readFileSync(file,"utf8");
+  const row = '"data-sidebar-parent":e.navigationParent,';
+  if (source.split(row).length !== 3 || !source.includes("status:we,isWoke:Te,topStatus:Ee}=OJ(C,") ||
+      !source.includes("C.runningSubagentCount")) throw Error("Unsupported sidebar build.");
+  fs.writeFileSync(file,source.replaceAll(row,row +
+    '"data-t3-status":we??"idle","data-t3-agents":C.runningSubagentCount??0,'));
+}
+
 /** Attach the trusted host to a freshly extracted Nightly client. */
 export async function install(frontend) {
   // Observe the decoded thread projection in this Nightly's environment selector.
   // Refuse ambiguous matches when a future build changes the selector.
   const assets = path.join(frontend, "assets");
+  attachSidebar(assets);
   const bundle = fs.readdirSync(assets).find(name => /^ownerWindow-.*\.js$/.test(name));
   const file = path.join(assets, bundle);
   const source = fs.readFileSync(file, "utf8");

@@ -6,7 +6,12 @@ desktop="$PWD/.local/desktop/opt/T3 Code (Nightly)/t3code"
 [[ -x "$desktop" && -f frontend/index.html ]] || { echo "Run ./install.sh first."; exit 1; }
 exec 9>.local/lock
 flock -n 9 || { echo "The experimental profile is already in use."; exit 1; }
-node host/server.mjs 9>&- &
+grant=""
+if (( $# )); then
+  [[ $# == 2 && $1 == --native ]] || { echo "Usage: ./start.sh [--native plugin-id]"; exit 1; }
+  grant=$(node host/approve.mjs "$2")
+fi
+node host/server.mjs "$grant" 9>&- &
 host=$!
 trap 'kill "$host" 2>/dev/null || true' EXIT
 for ((i=0; i<100; i++)); do
