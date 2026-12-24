@@ -59,7 +59,13 @@ let busy = false;
 let pendingCount = 0;
 let installed = [];
 const seenKey = "t3.plugins.reviewed.v1";
-const reviewed = new Set(JSON.parse(localStorage.getItem(seenKey) ?? "[]"));
+let reviewed;
+try {
+  const saved = JSON.parse(localStorage.getItem(seenKey) ?? "[]");
+  reviewed = new Set(Array.isArray(saved) ? saved.filter(item => typeof item === "string") : []);
+} catch {
+  reviewed = new Set();
+}
 
 function updateBadge(button) {
   const number = button.querySelector("[data-plugin-count]");
@@ -108,6 +114,7 @@ function renderCard(item) {
   const {id,hash,running,manifest} = item;
   const badge = element(card,"em",running ? "Running" : hash && !reviewed.has(hash) ? "New · Off" : "Off",running ? "active" : "");
   element(card,"strong",manifest?.name ?? id);
+  if (manifest) element(card,"small","Package ID · "+id);
   if (item.error) element(card,"p",item.error,"warn");
   if (!manifest) return;
   const native = !!manifest.permissions["native.execute"];

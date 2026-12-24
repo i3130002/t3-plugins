@@ -1,5 +1,24 @@
 // TurnCost · per-response and thread estimates for T3 Code.
 // OpenRouter quotes USD per token. Only use unambiguous model matches.
+let catalog = {date: "", prices: Object.create(null)};
+fetch("/prices.json", {credentials: "omit", redirect: "error"})
+  .then(response => response.ok ? response.json() : null)
+  .then(data => {
+    if (!data || typeof data !== "object" || !data.prices || typeof data.prices !== "object") return;
+    const prices = Object.create(null);
+    for (const [id, rates] of Object.entries(data.prices)) {
+      if (id !== "__proto__" && rates && typeof rates === "object") prices[id] = rates;
+    }
+    catalog = {date: typeof data.date === "string" ? data.date : "", prices};
+    resetPrices();
+  })
+  .catch(() => console.warn("Price catalog unavailable"));
+
+function safeDecode(part) {
+  try { return decodeURIComponent(part ?? ""); }
+  catch { return part ?? ""; }
+}
+
 function ratesFor(model, prices) {
   if (!model) return null;
   if (Object.hasOwn(prices, model)) return prices[model];
@@ -191,8 +210,8 @@ function labelCost(parent, estimates, scope, before = null) {
 const threadCosts = new Map();
 function displayCost() {
   const path = location.hash.startsWith("#/") ? location.hash.slice(1) : location.pathname;
-  const [, environment, id] = path.split(/[?#]/)[0].split("/");
-  const costs = threadCosts.get(environment + ":" + id);
+  const [, rawEnv, rawId] = path.split(/[?#]/)[0].split("/");
+  const costs = threadCosts.get(safeDecode(rawEnv) + ":" + safeDecode(rawId));
   updateSidebars(costs);
   for (const model of document.querySelectorAll(modelSelector)) labelCost(model, costs?.total, "Thread");
   for (const row of document.querySelectorAll(replySelector)) {

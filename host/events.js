@@ -5,7 +5,9 @@ function readChatContext(root = document, url = location) {
   const route = url.hash.startsWith("#/") ? url.hash.slice(1) : url.pathname;
   const parts = route.split(/[?#]/)[0].split("/").slice(1);
   if (!title || parts.length !== 2 || !parts[1]) return null;
-  const [environment, id] = parts.map(decodeURIComponent);
+  let environment, id;
+  try { [environment, id] = parts.map(decodeURIComponent); }
+  catch { return null; }
   return {
     project: project.ariaLabel.slice("New thread in ".length),
     title,
