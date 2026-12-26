@@ -1,26 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import {attachHooks} from "./hooks.mjs";
 
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
 const RATE_KEYS = ["prompt", "input_cache_read", "input_cache_write", "completion"];
 const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype"]);
-
-function singleAsset(assets, pattern, label) {
-  const matches = fs.readdirSync(assets).filter(name => pattern.test(name));
-  if (matches.length !== 1) throw Error("Expected exactly one " + label + " bundle.");
-  return path.join(assets, matches[0]);
-}
-
-// Expose status without parsing translated row labels or reading conversation titles.
-function attachSidebar(assets) {
-  const file = singleAsset(assets, /^main-.*\.js$/, "sidebar");
-  const source = fs.readFileSync(file, "utf8");
-  const row = '"data-sidebar-parent":e.navigationParent,';
-  if (source.split(row).length !== 3 || !source.includes("status:we,isWoke:Te,topStatus:Ee}=OJ(C,") ||
-      !source.includes("C.runningSubagentCount")) throw Error("Unsupported sidebar build.");
-  fs.writeFileSync(file, source.replaceAll(row, row +
-    '"data-t3-status":we??"idle","data-t3-agents":C.runningSubagentCount??0,'));
-}
 
 function parseRate(value) {
   if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? value : null;
@@ -85,27 +69,28 @@ async function readBoundedText(response, maxBytes) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** Attach the trusted host to a freshly extracted Nightly client. */
-export async function install(frontend, {fetcher = fetch} = {}) {
-  // Observe the decoded thread projection in this Nightly's environment selector.
-  // Refuse ambiguous matches when a future build changes the selector.
-  const assets = path.join(frontend, "assets");
-  attachSidebar(assets);
-  const file = singleAsset(assets, /^ownerWindow-.*\.js$/, "thread selector");
-  const source = fs.readFileSync(file, "utf8");
-  const marker = /\{environmentId:(\w+),projection:(\w+)\}/g;
-  if ([...source.matchAll(marker)].length !== 1) throw Error("Unsupported thread selector");
-  const patched = source.replace(marker, "(globalThis.onT3Usage?.($1,$2),$&)");
-  fs.writeFileSync(file, patched);
+/** A pricing outage must not prevent the desktop or unrelated plugins from loading. */
+export async function refreshPrices(frontend, fetcher = fetch) {
+  const file = path.join(frontend, "prices.json");
+  let catalog;
+  try {
+    const response = await fetcher("https://openrouter.ai/api/v1/models", {
+      redirect: "error", signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw Error("Pricing request failed " + response.status);
+    catalog = parseCatalog(await readBoundedText(response, MAX_CATALOG_BYTES));
+  } catch {
+    console.warn("Pricing unavailable. Continuing without new cost estimates.");
+    if (fs.existsSync(file)) return;
+    catalog = {date: "", prices: {}};
+  }
+  fs.writeFileSync(file, JSON.stringify(catalog), {mode: 0o600});
+}
 
-  // Only fetch public rates as data-only JSON. No thread identifiers or usage leave the machine.
-  const response = await fetcher("https://openrouter.ai/api/v1/models", {
-    redirect: "error",
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw Error("Pricing request failed " + response.status);
-  const catalog = parseCatalog(await readBoundedText(response, MAX_CATALOG_BYTES));
-  fs.writeFileSync(path.join(frontend, "prices.json"), JSON.stringify(catalog), {mode: 0o600});
+/** Attach the trusted host to a freshly extracted desktop client. */
+export async function install(frontend, {fetcher = fetch} = {}) {
+  attachHooks(path.join(frontend, "assets"));
+  await refreshPrices(frontend, fetcher);
   const html = fs.readFileSync(path.join(frontend, "index.html"), "utf8");
   if (!html.includes("</body>")) throw Error("Unknown frontend layout");
 

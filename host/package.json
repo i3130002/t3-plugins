@@ -2,5 +2,9 @@
   "name": "t3-local-plugin-host",
   "private": true,
   "type": "module",
-  "dependencies": {"quickjs-emscripten": "0.32.0"}
+  "dependencies": {
+    "acorn": "8.19.2",
+    "acorn-walk": "8.3.5",
+    "quickjs-emscripten": "0.32.0"
+  }
 }

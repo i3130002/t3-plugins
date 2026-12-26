@@ -2,7 +2,16 @@
 set -euo pipefail
 umask 077
 cd -- "$(dirname -- "$0")"
+if [[ -f .local/installed ]]; then
+  exec node desktop.mjs "$@"
+fi
+
+# Legacy isolated Linux desktop, explicitly selected with ./install.sh --isolated.
 desktop="$PWD/.local/desktop/opt/T3 Code (Nightly)/t3code"
+# An installed executable can use its distribution's path-specific AppArmor profile.
+if [[ -L .local/t3code ]]; then
+  desktop=$(readlink -f .local/t3code)
+fi
 [[ -x "$desktop" && -f frontend/index.html ]] || { echo "Run ./install.sh first."; exit 1; }
 exec 9>.local/lock
 flock -n 9 || { echo "The experimental profile is already in use."; exit 1; }

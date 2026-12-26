@@ -1,6 +1,6 @@
 # Experimental T3 plugin manager
 
-Follow the [desktop setup](../README.md) to install and launch the experimental window. The launcher starts a companion on loopback. The original T3 server needs no changes.
+Follow the [desktop setup](../README.md) to launch the installed desktop with a temporary frontend or use the optional isolated profile. The launcher starts a companion on loopback. The original T3 server needs no changes.
 
 Open **Settings → Plugins** or the puzzle icon beside Usage. Disable stops the runtime. Uninstall moves the package to a hidden `.removed-*` folder under `~/.t3/plugins` for recovery. Refresh rescans the folder.
 
@@ -38,7 +38,7 @@ The groups `ui.thread.*`, `ui.sidebar.*` and `sandbox.*` expand into individual 
 
 A native plugin requests only `native.execute`. Its entry runs as a separate Node ES module with the plugin folder as its working directory. This gives it your account's privileges, including access to credentials, files and network. It does not inject code into the desktop window.
 
-After inspecting the files, start the experimental app with `./start.sh --native plugin-id`. Verify the folder and digest, then type the requested confirmation. In Settings, review the plugin and choose **Run unrestricted code**. The grant is bound to the reviewed files and consumed on launch. Normal startup never restores native processes. Disable stops the process group on a best-effort basis. Code can persist independently or change host files, so only approve trusted packages.
+After inspecting the files, launch from a terminal with `node desktop.mjs --native plugin-id` (or `./start.sh --native plugin-id` in isolated Linux mode). Verify the folder and digest, then type the requested confirmation. In Settings, review the plugin and choose **Run unrestricted code**. The grant is bound to the reviewed files and consumed on launch. Normal startup never restores native processes. Disable attempts to stop the process group on Unix or the child process on Windows. Code can persist independently or change host files, so only approve trusted packages.
 
 The companion approves a SHA-256 digest over the ordered JSON array of filename and UTF-8 content pairs, manifest first. Approval lives in `.plugin-state/` outside the package. Editing either file invalidates it at the next check. This detects changes after approval and cannot establish publisher identity. The runtime limits and isolation are experimental and have not received a security audit.
 

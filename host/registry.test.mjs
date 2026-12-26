@@ -11,12 +11,13 @@ const rows = [{counts: [300, 600, 100, 200], rates: [8, 0.4, 10, 40]}];
 
 function setup(t, options = {}) {
   const state = fs.mkdtempSync(path.join(import.meta.dirname, "test-"));
+  // Wait for open handles from workers to close on Windows before removing the fixture.
   const root = path.join(state, "plugins");
   const service = registry(root, state, null, options);
   t.after(() => {
     service.close();
     fs.chmodSync(state, 0o700);
-    fs.rmSync(state, {recursive: true, force: true});
+    fs.rmSync(state, {recursive: true, force: true, maxRetries: 4});
   });
   return {root, state, service};
 }
@@ -458,7 +459,7 @@ test("install.sh restores both desktop and frontend backups when setup fails aft
   fs.copyFileSync(new URL("../install.sh", import.meta.url), path.join(fakeRepo, "install.sh"));
   fs.chmodSync(path.join(fakeRepo, "install.sh"), 0o700);
 
-  const run = spawnSync(path.join(fakeRepo, "install.sh"), [], {
+  const run = spawnSync(path.join(fakeRepo, "install.sh"), ["--isolated"], {
     cwd: fakeRepo,
     env: {...process.env, PATH: fakeBin + ":" + process.env.PATH},
   });
@@ -604,7 +605,8 @@ test("frontend catalog parser and installer sanitize pricing JSON and reject sta
   const fe = path.join(state, "frontend");
   const assets = path.join(fe, "assets");
   fs.mkdirSync(assets, {recursive: true});
-  const mainSource = '"data-sidebar-parent":e.navigationParent,x,"data-sidebar-parent":e.navigationParent,status:we,isWoke:Te,topStatus:Ee}=OJ(C,C.runningSubagentCount';
+  const mainSource = 'let {status:$s,isWoke:T,topStatus:E}=fn(o,o.runningSubagentCount);' +
+    'const rows=[{"data-sidebar-parent":a.navigationParent,},{"data-sidebar-parent":a.navigationParent,}];';
   const ownerSource = "const x = {environmentId:a,projection:b};";
   fs.writeFileSync(path.join(assets, "main-new.js"), mainSource);
   fs.writeFileSync(path.join(assets, "main-stale.js"), mainSource);
@@ -618,6 +620,8 @@ test("frontend catalog parser and installer sanitize pricing JSON and reject sta
   await assert.rejects(() => installFrontend(fe, {fetcher: fakeFetch}), /exactly one sidebar bundle/);
   fs.rmSync(path.join(assets, "main-stale.js"));
   await installFrontend(fe, {fetcher: fakeFetch});
+  const patched = fs.readFileSync(path.join(assets, "main-new.js"), "utf8");
+  assert.equal(patched.split('"data-t3-status":$s??"idle","data-t3-agents":o.runningSubagentCount').length, 3);
   assert.equal(fs.existsSync(path.join(fe, "prices.js")), false);
   assert.equal(fs.existsSync(path.join(fe, "prices.json")), true);
   assert.match(fs.readFileSync(path.join(fe, "index.html"), "utf8"), /<script src="\/plugin-host\.js"><\/script><\/body>/);

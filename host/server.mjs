@@ -7,6 +7,16 @@ import {registry, download} from "./registry.mjs";
 import {descriptions} from "./permissions.mjs";
 
 process.chdir(import.meta.dirname + "/..");
+const runtime = process.argv[3];
+const frontend = runtime ? path.join(runtime, "preparing") : "frontend";
+if (runtime) {
+  // The IPC pipe closes even if the launcher is killed on Windows.
+  process.once("disconnect", () => process.exit(0));
+  process.on("exit", () => {
+    const live = path.join(runtime, "frontend");
+    if (fs.existsSync(live)) fs.renameSync(live, frontend);
+  });
+}
 const plugins = registry(path.join(os.homedir(), ".t3/plugins"), ".plugin-state", process.argv[2]);
 process.on("exit", () => plugins.close());
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(0));
@@ -23,6 +33,7 @@ function authorized(header) {
 }
 
 async function handle({action, id, hash, url, rows}) {
+  if (action === "ping") return true;
   if (action === "calculate") return await plugins.calculate(rows);
   if (action === "disableAll") {
     plugins.disableAll();
@@ -76,11 +87,18 @@ server.listen(0, "127.0.0.1", () => {
   address = "127.0.0.1:" + server.address().port;
   const scripts = ["manager.js", "prices-ui.js", "placeholder.js", "events.js", "sidebar.js"]
     .map(name => fs.readFileSync("host/" + name, "utf8"));
+  // A whole-session crash can leave the approved directory behind until logout.
+  // Only the installed desktop should clear that stale selection on its next boot.
+  if (runtime) scripts.unshift(`
+    request("ping").catch(() => window.desktopBridge?.restoreBundledFrontend?.());
+  `);
   const bundle = `(()=>{const address="${address}",key="${key}",descriptions=${JSON.stringify(descriptions)};\n${scripts.join("\n")}\n})();`;
-  fs.writeFileSync("frontend/plugin-host.js.tmp", bundle, {mode: 0o600});
-  fs.renameSync("frontend/plugin-host.js.tmp", "frontend/plugin-host.js");
+  const script = path.join(frontend, "plugin-host.js");
+  fs.writeFileSync(script + ".tmp", bundle, {mode: 0o600});
+  fs.renameSync(script + ".tmp", script);
   const now = new Date();
-  fs.utimesSync("frontend/index.html", now, now);
-  fs.writeFileSync(".plugin-state/ready-" + process.pid, "", {mode: 0o600});
+  fs.utimesSync(path.join(frontend, "index.html"), now, now);
+  if (process.send) process.send("ready");
+  else fs.writeFileSync(".plugin-state/ready-" + process.pid, "", {mode: 0o600});
   console.info("Plugin companion online");
 });

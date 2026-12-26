@@ -1,11 +1,9 @@
 # Install T3 Plugins for me
 
-Keep my existing T3 instance running. Use a separate checkout and the same desktop user. Never use sudo, edit my original T3 settings or enable a plugin for me.
+Use my installed T3 Code. Preserve my desktop environment and T3 home. Never use sudo, change desktop settings, select a frontend, create a pairing link or enable plugins on my behalf.
 
-1. Check for Linux x86-64, an X11 or XWayland desktop, Node.js 22+, npm, Python 3.10+, Git, curl, dpkg-deb, sha256sum and flock. Report missing prerequisites before making system changes.
-2. Clone `https://github.com/i3130002/t3-plugins.git` into a fresh directory, or use the checkout I provided. Review the scripts before running them.
-3. Run `./install.sh` from the checkout. It writes the desktop and frontend inside the checkout and installs missing examples in `~/.t3/plugins/`. Stop if checksum verification fails. Don't substitute another Nightly.
-4. Run `node --test host/registry.test.mjs`. Launch `./start.sh` in a terminal that stays open. Verify the experimental window has **Settings → Plugins** and the examples are off on a fresh profile.
-5. Leave the experimental profile's local environment off. Point me to [the pairing instructions](../README.md#use-your-existing-threads) so I can enter my one-time link privately. Never put pairing links, authentication data, profile contents or private screenshots in chat, logs or Git.
-
-Report the checkout location, what passed and any remaining setup. Leave both windows open.
+1. Confirm Stable or Nightly if unclear. Check for Linux, macOS or Windows, x64 or ARM64, Git, Node.js 22+ and npm. URL downloads additionally need Python 3.10+. Use a fresh checkout of `https://github.com/i3130002/t3-plugins.git` or the checkout I provided.
+2. Review the launcher. Run `node desktop.mjs install stable` or `node desktop.mjs install nightly` inside the checkout. For a nonstandard location, append the quoted absolute path to the desktop executable, macOS `.app` or Linux `.AppImage`.
+3. Run `node --test host/desktop.test.mjs`. Have me quit T3 completely before switching. Never stop a running desktop or service for me.
+4. Open **T3 Plugins** or run `node desktop.mjs` and keep the launcher running. Give me the printed directory for **View → Use Custom Frontend…**. Trusting this checkout gives its UI desktop permissions and replaces a previous frontend selection. Leave approval to me.
+5. Verify **Settings → Plugins** appears after approval. Report the channel, checks and any fallback to the original UI. Never share profile contents, private screenshots, pairing codes or credentials.

@@ -2,14 +2,18 @@
 set -euo pipefail
 umask 077
 cd -- "$(dirname -- "$0")"
-[[ $(uname -sm) == "Linux x86_64" ]] || { echo "This build requires Linux x86-64."; exit 1; }
-for command in node npm python3 curl git dpkg-deb sha256sum flock; do
+if [[ ${1:-stable} != --isolated ]]; then
+  exec node desktop.mjs install "${1:-stable}" "${@:2}"
+fi
+[[ $(uname -sm) == "Linux x86_64" ]] || { echo "Isolated mode requires Linux x86-64."; exit 1; }
+for command in node npm python3 curl dpkg-deb sha256sum flock; do
   command -v "$command" >/dev/null || { echo "Missing $command"; exit 1; }
 done
 node -e 'if (+process.versions.node.split(".")[0] < 22) process.exit(1)' || { echo "Use Node 22 or newer."; exit 1; }
 mkdir -p .local
 exec 9>.local/lock
 flock -n 9 || { echo "Close the experimental window first."; exit 1; }
+# Keep the separate experimental profile available for side-by-side testing.
 version=0.1.18-nightly.20261224.6717
 deb="T3-Code-$version-amd64.deb"
 if [[ ! -f "$deb" ]] || ! sha256sum --check --status digest 2>/dev/null; then
@@ -70,5 +74,6 @@ swapped_frontend=1
 mv "$stage_frontend" frontend
 
 node host/setup.mjs
+rm -f .local/installed
 committed=1
 echo "Ready. Run ./start.sh to open the second window."

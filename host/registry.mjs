@@ -17,7 +17,19 @@ import {
 } from "./permissions.mjs";
 
 const files = ["manifest.json", "plugin.js"];
-const validId = /^[a-z][a-z0-9-]{0,47}$/;
+const validId = /^(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z][a-z0-9-]{0,47}$/;
+const windows = process.platform === "win32";
+
+/** POSIX starts owned process groups. Windows only accepts a positive process ID. */
+function terminate(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    if (windows) child.kill("SIGKILL");
+    else process.kill(-child.pid, "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
 const MAX_FILE_BYTES = 262144;
 const MAX_IPC_BYTES = 262144;
 const DEFAULT_WORKER = fileURLToPath(new URL("./sandbox-worker.mjs", import.meta.url));
@@ -73,6 +85,7 @@ function validate(id, contents) {
 }
 
 function readPackageFile(file) {
+  if (!fs.lstatSync(file).isFile()) throw Error("Invalid package file.");
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
   const fd = fs.openSync(file, flags);
   try {
@@ -131,7 +144,7 @@ function spawnSandbox(source, manifest, options = {}) {
   const initTimeoutMs = options.initTimeoutMs ?? 5000;
   const callTimeoutMs = options.callTimeoutMs ?? 500;
   const child = spawn(process.execPath, [workerPath], {
-    detached: true,
+    detached: !windows, windowsHide: true,
     stdio: ["pipe", "pipe", "ignore"],
     env: {},
   });
@@ -145,7 +158,7 @@ function spawnSandbox(source, manifest, options = {}) {
     if (closed) return;
     closed = true;
     if (child.pid && !exited) {
-      try { process.kill(-child.pid, "SIGKILL"); } catch (e) { if (e.code !== "ESRCH") throw e; }
+      terminate(child);
     }
   }
 
@@ -247,8 +260,8 @@ export function download(url, options = {}) {
   const timeoutMs = options.timeoutMs ?? 60000;
   const maxOutputBytes = options.maxOutputBytes ?? 1024 * 1024;
   return new Promise((resolve, reject) => {
-    const child = spawn("python3", ["-I", script], {
-      detached: true,
+    const child = spawn(windows ? "python" : "python3", ["-I", "-X", "utf8", script], {
+      detached: !windows, windowsHide: true,
       stdio: ["pipe", "pipe", "ignore"],
     });
     let settled = false;
@@ -258,7 +271,7 @@ export function download(url, options = {}) {
 
     function kill() {
       if (child.pid && !exited) {
-        try { process.kill(-child.pid, "SIGKILL"); } catch (e) { if (e.code !== "ESRCH") throw e; }
+        terminate(child);
       }
     }
 
@@ -496,12 +509,12 @@ export function registry(root, state, nativeGrant = null, options = {}) {
       running.set(id, vm);
     } else if (action === "enableNative") {
       if (!pkg.manifest.permissions["native.execute"] || nativeGrant !== pkg.hash) {
-        throw Error("Restart with ./start.sh --native " + id + " and approve in the terminal first.");
+        throw Error("Restart with node desktop.mjs --native " + id + " and approve in the terminal first.");
       }
       nativeGrant = null;
       const child = spawn(process.execPath, ["--input-type=module", "-"], {
         cwd: path.join(root, id),
-        detached: true,
+        detached: !windows, windowsHide: true,
         stdio: ["pipe", "ignore", "ignore"],
       });
       let closed = false;
@@ -512,7 +525,7 @@ export function registry(root, state, nativeGrant = null, options = {}) {
           if (closed) return;
           closed = true;
           if (child.pid) {
-            try { process.kill(-child.pid, "SIGKILL"); } catch (e) { if (e.code !== "ESRCH") throw e; }
+            terminate(child);
           }
         },
       };
