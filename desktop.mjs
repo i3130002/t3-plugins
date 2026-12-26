@@ -44,7 +44,10 @@ function prepare(channel, executable) {
 
 /** Use IPC to observe readiness and let the companion detect unexpected parent exit. */
 async function attach(grant) {
-  const child = fork("host/server.mjs", [grant, runtime], {windowsHide: true});
+  // On Windows the companion must survive forced launcher exit to handle IPC disconnect.
+  const child = fork("host/server.mjs", [grant, runtime], {
+    windowsHide: true, detached: process.platform === "win32",
+  });
   const timer = setTimeout(() => child.kill(), 15000);
   try {
     const [message] = await Promise.race([once(child, "message"), once(child, "exit")]);
