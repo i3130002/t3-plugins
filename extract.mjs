@@ -10,16 +10,33 @@ const output = channel ? path.join(import.meta.dirname, ".local", `client-${chan
 const fd = fs.openSync(archive, "r");
 const {version, contents, client} = desktopArchive(fd, channel);
 
+/** Accept external assets only when they match the archive's size and SHA-256 digest. */
+function unpackedAsset(relative, file) {
+  const root = fs.realpathSync(path.dirname(archive));
+  const source = path.join(root, path.basename(archive) + ".unpacked", "apps/server/dist/client", relative);
+  const stat = fs.lstatSync(source);
+  if (!stat.isFile() || stat.size !== file.size || stat.size > 128 * 1024 * 1024 ||
+      file.integrity?.algorithm !== "SHA256" || fs.realpathSync(source) !== source) {
+    throw Error(`Invalid unpacked asset: ${relative}`);
+  }
+  const bytes = fs.readFileSync(source);
+  if (createHash("sha256").update(bytes).digest("hex") !== file.integrity.hash) {
+    throw Error(`Corrupt unpacked asset: ${relative}`);
+  }
+  return bytes;
+}
+
 /** Only extract regular web assets, and never follow links or traverse out of staging. */
-function extract(directory, destination) {
+function extract(directory, destination, relative = "") {
   fs.mkdirSync(destination, {recursive: true});
   for (const [name, file] of Object.entries(directory.files)) {
-    if (!name || /[\\/:\0]/.test(name) || name === "." || name === ".." || file.link || file.unpacked) {
+    if (!name || /[\\/:\0]/.test(name) || name === "." || name === ".." || file.link) {
       throw Error("Unsupported desktop archive entry");
     }
     const target = path.join(destination, name);
-    if (file.files) extract(file, target);
-    else fs.writeFileSync(target, contents(file), {flag: "wx"});
+    const asset = path.join(relative, name);
+    if (file.files) extract(file, target, asset);
+    else fs.writeFileSync(target, file.unpacked ? unpackedAsset(asset, file) : contents(file), {flag: "wx"});
   }
 }
 

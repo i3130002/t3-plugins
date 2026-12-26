@@ -49,6 +49,9 @@ export function archivePath(executable) {
     }
     return archive;
   }
+  // Windows installers can ship the server and its web client separately from Electron.
+  const server = path.join(bin, "resources", "server.asar");
+  if (process.platform === "win32" && fs.existsSync(server)) return server;
   return path.join(bin, "resources", "app.asar");
 }
 

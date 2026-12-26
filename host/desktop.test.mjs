@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {spawn, spawnSync} from "node:child_process";
+import {createHash} from "node:crypto";
 import {once} from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,13 +27,22 @@ function writeArchive(root, version, compatible = true) {
   add(base + "assets/navigation.js", 'let {isWoke:Y, status:st,topStatus:Z}=f(obj,obj.runningSubagentCount);' +
     'const rows=[{"data-sidebar-parent":d.navigationParent,},{"data-sidebar-parent":d.navigationParent,}];');
   add(base + "assets/store.js", compatible ? "const x={ projection:p, environmentId:$a };" : "");
+  const assets = tree.files.apps.files.server.files.dist.files.client.files.assets;
+  const wasm = Buffer.from([0, 97, 115, 109]);
+  assets.files["sample.wasm"] = {size: wasm.length, unpacked: true,
+    integrity: {algorithm: "SHA256", hash: createHash("sha256").update(wasm).digest("hex")}};
   const header = JSON.stringify(tree);
   const prefix = Buffer.alloc(16);
   prefix.writeUInt32LE(header.length + 8, 4);
   prefix.writeUInt32LE(header.length, 12);
   const resources = process.platform === "darwin" ? "Resources" : "bin/resources";
-  fs.mkdirSync(path.join(root, resources), {recursive: true});
-  fs.writeFileSync(path.join(root, resources, "app.asar"), Buffer.concat([prefix, Buffer.from(header + data)]));
+  const archive = path.join(root, resources, process.platform === "win32" ? "server.asar" : "app.asar");
+  const asset = path.join(archive + ".unpacked", base, "assets/sample.wasm");
+  fs.mkdirSync(path.dirname(asset), {recursive: true});
+  fs.writeFileSync(asset, wasm);
+  if (process.platform === "win32") fs.writeFileSync(path.join(root, resources, "app.asar"), "desktop only");
+  fs.writeFileSync(archive, Buffer.concat([prefix, Buffer.from(header + data)]));
+  return asset;
 }
 
 /** Run a copy of Node as the desktop to inspect the actual launcher environment and publication. */
@@ -103,8 +113,14 @@ test("installed desktop reuses cache, repairs damage, upgrades and falls back on
   fs.unlinkSync(path.join(cwd, ".local/client-stable/assets/navigation.js"));
   run();
   assert.equal(read("builds"), "xx");
-  writeArchive(cwd, "1.1.0");
+  const asset = writeArchive(cwd, "1.1.0");
+  const original = fs.readFileSync(asset);
+  fs.writeFileSync(asset, Buffer.alloc(original.length));
   run();
+  assert.equal(read("opened"), "stock");
+  fs.writeFileSync(asset, original);
+  run();
+  assert.deepEqual(fs.readFileSync(path.join(cwd, ".local/client-stable/assets/sample.wasm")), original);
   assert.match(read("opened"), /1\.1\.0.*plugin-host/);
   // A rebuild can change the bundle without changing the version string.
   writeArchive(cwd, "1.1.0", false);
