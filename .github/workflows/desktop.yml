@@ -1,0 +1,66 @@
+name: Desktop compatibility
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 6 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  launcher:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix host --ignore-scripts --no-fund --no-audit
+      - run: node --test host/desktop.test.mjs
+      - if: runner.os != 'Linux'
+        run: node --test --test-name-pattern="layout presets|all sandbox scopes|frontend catalog" host/registry.test.mjs
+      - if: runner.os == 'Linux'
+        run: |
+          node --test host/registry.test.mjs
+          python3 -m unittest discover -s host -p 'test_*.py'
+
+  upstream:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, nightly]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix host --ignore-scripts --no-fund --no-audit
+      - name: Check the published T3 client without running the desktop
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          set -euo pipefail
+          api=https://api.github.com/repos/pingdotgg/t3code/releases
+          if [[ $CHANNEL == stable ]]; then
+            curl -fsSL "$api/latest" > release.json
+          else
+            curl -fsSL "$api?per_page=30" | jq -e 'first(.[] | select(.prerelease and (.tag_name | contains("-nightly."))))' > release.json
+          fi
+          jq -r '.tag_name' release.json
+          jq -e '.assets[] | select(.name | endswith("-amd64.deb"))' release.json > asset.json
+          curl -fsSL --retry 2 --proto '=https' "$(jq -er .browser_download_url asset.json)" -o desktop.deb
+          digest=$(jq -er '.digest | select(startswith("sha256:")) | sub("^sha256:"; "")' asset.json)
+          echo "$digest  desktop.deb" | sha256sum -c -
+          dpkg-deb --fsys-tarfile desktop.deb | tar -xOf - --wildcards './opt/*/resources/app.asar' > app.asar
+          node extract.mjs app.asar --cache "$CHANNEL"
